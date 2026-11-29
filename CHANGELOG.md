@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.24.10] - 2026-11-28
+
 ### Changed
 
 - Update GPUI Kit from 0.9.1 to 0.11.0 and its compatible GPUI backend to 0.3.14.
