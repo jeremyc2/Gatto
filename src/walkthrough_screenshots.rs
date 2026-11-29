@@ -30,6 +30,7 @@ mod rooftops_score;
 mod settings;
 mod theme;
 mod updater;
+mod vector_path;
 mod video;
 mod window_limits;
 
@@ -733,6 +734,11 @@ fn check_annotation_rendering(output: &std::path::Path) -> Result<()> {
         cx.new(|_| Scene(cache.clone()))
     })?;
     for (name, tool, text, opacity, rotation) in [
+        ("opaque-shape", Tool::Rectangle, "Label", 1., 0.),
+        ("opaque-rotated-shape", Tool::Rectangle, "Label", 1., 0.3),
+        ("opaque-text", Tool::Text, "Outlined", 1., 0.),
+        ("opaque-rotated-text", Tool::Text, "Rotated", 1., 0.3),
+        ("opaque-arrow", Tool::Arrow, "Label", 1., 0.3),
         ("translucent-shape", Tool::Rectangle, "Label", 0.5, 0.),
         ("translucent-text", Tool::Text, "Outlined", 0.5, 0.),
         ("rotated-text", Tool::Text, "Rotated", 0.25, 0.3),

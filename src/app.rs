@@ -2698,7 +2698,7 @@ impl UploaderApp {
         }
         match crate::theme::open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(960.), px(600.)), cx)),
+                window_bounds: Some(WindowBounds::centered(None, size(px(960.), px(600.)), cx)),
                 window_min_size: Some(size(px(680.), px(440.))),
                 ..Default::default()
             },
@@ -2758,7 +2758,7 @@ impl UploaderApp {
         let diagnostics = self.diagnostics.clone();
         let uploader = cx.entity().downgrade();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(820.), px(620.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(820.), px(620.)), cx)),
             window_min_size: Some(size(px(540.), px(420.))),
             ..Default::default()
         };
