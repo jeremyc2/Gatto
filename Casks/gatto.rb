@@ -1,6 +1,6 @@
 cask "gatto" do
-  version "0.24.9"
-  sha256 "6d6c44f30fa47e553f3de51786d60e90dee323ff010a843fd16489e5b6a30a54"
+  version "0.24.10"
+  sha256 "da8b9b9f6224521bcf3fb3f6e0f8e3fc79dc83040f2917093948488669175108"
 
   url "https://github.com/jeremyc2/Gatto/releases/download/v#{version}/gatto-#{version}-aarch64-apple-darwin.dmg"
   name "Gatto"

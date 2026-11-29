@@ -24,11 +24,11 @@ More resources:
 ## Download
 
 <!-- release-size:start -->
-<a href="https://github.com/jeremyc2/Gatto/releases/tag/v0.24.9">
+<a href="https://github.com/jeremyc2/Gatto/releases/tag/v0.24.10">
   <img src="docs/images/download-macos.svg" alt="Download Gatto for macOS" width="380">
 </a>
 
-**Gatto v0.24.9** — 18.1 MB download · 42.4 MB installed app.
+**Gatto v0.24.10** — 18.6 MB download · 43.6 MB installed app.
 <!-- release-size:end -->
 
 Homebrew (Apple Silicon):
