@@ -15,6 +15,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   dependency graph.
 - Update the test-only JSON Schema validator from 0.61.0 to 0.61.2.
 - Update UUID generation and serialization from uuid 1.29.2 to 1.29.3.
+- Update anyhow from 1.0.104 to 1.0.105 for error handling fixes.
 
 ## [0.24.9] - 2026-11-22
 
