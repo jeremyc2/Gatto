@@ -51,7 +51,9 @@ pub(super) fn get(path: &Path, font_size: f32, scale: f32, color: [u8; 3]) -> Ar
                 + std::mem::size_of_val(path.verbs())
                 + mesh
                     .iter()
-                    .map(|(path, _, _)| std::mem::size_of_val(path.vertices.as_slice()))
+                    .map(|(path, _, _)| {
+                        std::mem::size_of_val(path.points()) + std::mem::size_of_val(path.verbs())
+                    })
                     .sum::<usize>();
             if bytes <= BUDGET {
                 CACHE.with(|cache| {

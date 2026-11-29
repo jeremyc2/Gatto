@@ -739,23 +739,23 @@ fn stroke(
     );
 }
 
-type Mesh = Arc<[(gpui_kit::Path<gpui_kit::Pixels>, gpui_kit::Hsla)]>;
+type Mesh = Arc<[(tiny_skia::Path, gpui_kit::Hsla, gpui_kit::FillRule)]>;
 
 fn art_mesh(shapes: &[art::ArtPath], scale: f32) -> Mesh {
     shapes
         .chunk_by(|a, b| a.ink == b.ink && a.opacity == b.opacity)
         .filter_map(|group| {
-            use gpui_kit::{FillOptions, FillRule, PathBuilder, PathStyle};
+            use gpui_kit::FillRule;
 
             // Overlapping solid shapes cover each other, including rooftop
             // setbacks that extend into the walls below them.
             let solid = group[0].opacity == 1.;
-            let mut builder = PathBuilder::fill();
-            if solid {
-                builder.style =
-                    PathStyle::Fill(FillOptions::default().with_fill_rule(FillRule::NonZero));
-            }
-            let at = |p: &[f32; 2]| gpui_kit::point(px(p[0] * scale), px(p[1] * scale));
+            let mut builder = tiny_skia::PathBuilder::new();
+            let fill_rule = if solid {
+                FillRule::NonZero
+            } else {
+                FillRule::EvenOdd
+            };
             for shape in group {
                 let points = &shape.points;
                 let reversed = solid
@@ -773,15 +773,15 @@ fn art_mesh(shapes: &[art::ArtPath], scale: f32) -> Mesh {
                     }
                 });
                 if let Some(point) = points.next() {
-                    builder.move_to(at(point));
+                    builder.move_to(point[0] * scale, point[1] * scale);
                     for point in points {
-                        builder.line_to(at(point));
+                        builder.line_to(point[0] * scale, point[1] * scale);
                     }
                     builder.close();
                 }
             }
             let color = gpui_kit::Hsla::from(rgb(group[0].ink)).opacity(group[0].opacity);
-            builder.build().ok().map(|path| (path, color))
+            builder.finish().map(|path| (path, color, fill_rule))
         })
         .collect()
 }
@@ -791,13 +791,12 @@ fn paint_mesh(layers: Mesh) -> impl IntoElement {
         |_, _, _| (),
         move |bounds, _, window, _| {
             let origin = bounds.origin;
-            for (path, color) in layers.iter() {
-                let mut path = path.clone();
-                path.bounds.origin += origin;
-                for vertex in &mut path.vertices {
-                    vertex.xy_position += origin;
+            for (path, color, fill_rule) in layers.iter() {
+                if let Some(path) = crate::vector_path::build(path, *fill_rule, |p| {
+                    origin + gpui_kit::point(px(p.x), px(p.y))
+                }) {
+                    window.paint_path(path, *color);
                 }
-                window.paint_path(path, *color);
             }
         },
     )
@@ -817,20 +816,23 @@ mod tests {
         paths[1].points.reverse();
         let mesh = art_mesh(&paths, 1.);
         assert_eq!(mesh.len(), 1);
-        let area: f32 = mesh[0]
-            .0
-            .vertices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|triangle| {
-                let [a, b, c] = triangle.each_ref().map(|vertex| vertex.xy_position);
-                let ab = b - a;
-                let ac = c - a;
-                (f32::from(ab.x) * f32::from(ac.y) - f32::from(ab.y) * f32::from(ac.x)).abs() * 0.5
-            })
-            .sum();
-        assert!((area - 180.).abs() < 0.01);
+        assert_eq!(mesh[0].2, gpui_kit::FillRule::NonZero);
+        let mut image = tiny_skia::Pixmap::new(20, 20).unwrap();
+        image.fill_path(
+            &mesh[0].0,
+            &tiny_skia::Paint::default(),
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        assert_eq!(
+            image
+                .pixels()
+                .iter()
+                .filter(|pixel| pixel.alpha() != 0)
+                .count(),
+            180
+        );
     }
 
     #[test]

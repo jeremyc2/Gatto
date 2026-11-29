@@ -1986,13 +1986,6 @@ fn cat_coin(x: f32, y: f32, scale: f32, artwork: &Arc<Image>) -> impl IntoElemen
 struct NativeArt<Q = Vec<gpui_kit::PaintQuad>> {
     quads: Q,
 }
-impl<Q: AsRef<[gpui_kit::PaintQuad]> + 'static> IntoElement for NativeArt<Q> {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<Q: AsRef<[gpui_kit::PaintQuad]> + 'static> gpui_kit::Element for NativeArt<Q> {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -2536,7 +2529,7 @@ fn shelter(
     ))
 }
 
-type CatMesh = gpui_kit::Path<gpui_kit::Pixels>;
+type CatMesh = Vec<[f32; 5]>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct CatPose {
@@ -2566,37 +2559,24 @@ impl CatArt {
             gait: (pose.gait.clamp(-3., 3.) * 4.).round() as i8,
             squash: (pose.squash.clamp(0., 1.) * 12.).round() as u8,
         };
-        let mesh = if let Some(mesh) = self.0.get(&key) {
-            Some(mesh.clone())
-        } else {
-            shape_cat(Pose {
-                gait: f32::from(key.gait) / 4.,
-                squash: f32::from(key.squash) / 12.,
-                facing: if key.right { 1. } else { -1. },
-                ..pose
+        let mesh = self
+            .0
+            .entry(key)
+            .or_insert_with(|| {
+                Arc::new(shape_cat(Pose {
+                    gait: f32::from(key.gait) / 4.,
+                    squash: f32::from(key.squash) / 12.,
+                    facing: if key.right { 1. } else { -1. },
+                    ..pose
+                }))
             })
-            .map(|mesh| {
-                let mesh = Arc::new(mesh);
-                self.0.insert(key, mesh.clone());
-                mesh
-            })
-        };
+            .clone();
         gpui_kit::canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                if let Some(mesh) = mesh {
-                    let mut path = (*mesh).clone();
-                    let origin = bounds.origin
-                        + gpui_kit::point(px((pose.x - camera) * scale), px(pose.y * scale));
-                    let translate = |point: gpui_kit::Point<gpui_kit::Pixels>| {
-                        origin + gpui_kit::point(point.x * scale, point.y * scale)
-                    };
-                    path.bounds.origin = translate(path.bounds.origin);
-                    path.bounds.size.width *= scale;
-                    path.bounds.size.height *= scale;
-                    for vertex in &mut path.vertices {
-                        vertex.xy_position = translate(vertex.xy_position);
-                    }
+                let origin = bounds.origin
+                    + gpui_kit::point(px((pose.x - camera) * scale), px(pose.y * scale));
+                if let Some(path) = cat_path(&mesh, origin, scale) {
                     window.paint_path(path, gpui_kit::Hsla::from(rgb(ink)).opacity(opacity));
                 }
             },
@@ -2606,7 +2586,7 @@ impl CatArt {
     }
 }
 
-fn shape_cat(pose: Pose) -> Option<CatMesh> {
+fn shape_cat(pose: Pose) -> CatMesh {
     let mut parts = Vec::with_capacity(12);
     let x = 0.;
     let y = 0.;
@@ -2653,13 +2633,23 @@ fn shape_cat(pose: Pose) -> Option<CatMesh> {
             ]);
         }
     }
+    parts
+}
+
+fn cat_path(
+    parts: &CatMesh,
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    scale: f32,
+) -> Option<gpui_kit::Path> {
     // Nonzero winding unions the overlapping parts into one translucent fill.
     let mut path = gpui_kit::PathBuilder::fill().with_style(gpui_kit::PathStyle::Fill(
-        gpui_kit::FillOptions::default().with_fill_rule(gpui_kit::FillRule::NonZero),
+        gpui_kit::FillOptions {
+            fill_rule: gpui_kit::FillRule::NonZero,
+        },
     ));
-    for [x, y, w, h, radius] in parts {
+    for &[x, y, w, h, radius] in parts {
         let r = radius.min(w * 0.5).min(h * 0.5);
-        let at = |x, y| gpui_kit::point(px(x), px(y));
+        let at = |x, y| origin + gpui_kit::point(px(x * scale), px(y * scale));
         path.move_to(at(x + r, y));
         for (edge, corner) in [
             (at(x + w - r, y), at(x + w, y + r)),
@@ -2669,7 +2659,13 @@ fn shape_cat(pose: Pose) -> Option<CatMesh> {
         ] {
             path.line_to(edge);
             if r > 0. {
-                path.arc_to(at(r, r), px(0.), false, true, corner);
+                path.arc_to(
+                    gpui_kit::point(px(r * scale), px(r * scale)),
+                    px(0.),
+                    false,
+                    true,
+                    corner,
+                );
             }
         }
         path.close();

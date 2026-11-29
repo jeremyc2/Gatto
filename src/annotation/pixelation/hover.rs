@@ -117,7 +117,7 @@ impl HoverPreview {
             })
             .collect();
         // All cells share one source-effect layer; avoid a scene-order lookup per cell.
-        window.paint_layer(visible, |window| {
+        window.paint_layer(|window| {
             for y in top..bottom {
                 let mut x = left;
                 while x < right {

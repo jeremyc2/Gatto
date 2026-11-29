@@ -438,19 +438,24 @@ for packaging a local build.
 
 ## Dependencies
 
-The app uses Rust, GPUI, and GPUI Kit. GPUI Kit is pinned to `0.10.0`, which pins
-and re-exports its compatible GPUI `0.3.12` snapshot. Import GPUI through that
+The app uses Rust, GPUI, and GPUI Kit. GPUI Kit is pinned to `0.11.0`, which pins
+and re-exports its compatible GPUI `0.3.14` snapshot. Import GPUI through that
 facade; upgrade the pair together. Check `Cargo.toml` for the minimum Rust version
 and `rust-toolchain.toml` for the selected toolchain.
 
 Gatto uses the default GPUI backend and component/assets features.
-GPUI Fast 0.1.17 and its additional GPU/platform packages are optional
+GPUI Fast 0.1.19 and its additional GPU/platform packages are optional
 lockfile entries, not enabled app dependencies. No new runtime, WebView, or
 syntax-highlighting feature is enabled. All added packages use crates.io and
 pass the existing advisory, license, and source policy. Keep the README size
 figures tied to the published release until a new release is measured.
 Image-editor scrolling uses GPUI's `ScrollEvent` and `on_scroll` APIs;
 the former `ScrollWheelEvent` and `on_scroll_wheel` names are deprecated aliases.
+GPUI paths are opaque. Cache editable vector outlines and build transformed
+native paths through `vector_path.rs`; do not access GPUI's former mesh fields.
+Development and test builds optimize the GPUI backend's CPU path tiler at level 2
+while retaining debug assertions and unoptimized app code. The editor's existing
+responsiveness limits still apply.
 
 `tests/fixtures/sample.mp4` is a locally generated, two-second H.264 fixture
 with ten 64 × 64 solid-color frames and no audio or external artwork.

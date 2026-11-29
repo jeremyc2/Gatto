@@ -1,6 +1,7 @@
 //! Cached native geometry and incremental pixelation tiles. No PNG encoding during interaction.
 use super::*;
 use gpui_kit::{Bounds, Pixels, Window, point, px, rgba, size};
+use std::cell::RefCell;
 
 #[derive(Default, Clone)]
 pub struct PreviewCache {
@@ -17,7 +18,14 @@ struct CachedMark {
     frame: Frame,
     paths: NativePaths,
     text: Vec<TextMesh>,
+    painted: RefCell<Option<PaintedMark>>,
     raster: Option<super::raster::RasterPreview>,
+}
+type PaintedPaths = Vec<(gpui_kit::Path, [u8; 3], f32)>;
+#[derive(Clone)]
+struct PaintedMark {
+    key: (Pos, f32, f32, Bounds<Pixels>),
+    paths: PaintedPaths,
 }
 #[derive(Clone)]
 struct TextMesh {
@@ -97,6 +105,7 @@ impl PreviewCache {
                 frame: mark.frame(),
                 paths,
                 text,
+                painted: RefCell::default(),
                 raster: if !matches!(mark.tool, Tool::Redact | Tool::Marker)
                     && (mark.style.opacity < 1. || mark.has_bitmap_text())
                 {
@@ -124,7 +133,6 @@ impl PreviewCache {
         }
     }
     pub fn paint(&self, origin: Pos, scale: f32, brush: Option<(Pos, f32)>, window: &mut Window) {
-        let at = |p: Pos| point(px(origin.x + p.x * scale), px(origin.y + p.y * scale));
         // Pixelation is a source-image effect, below every annotation regardless of creation order.
         self.pixelation.paint(origin, scale, window);
         if let Some((center, diameter)) = brush
@@ -147,54 +155,20 @@ impl PreviewCache {
                 raster.paint(origin, scale, window);
                 continue;
             }
-            let center = cached.frame.center();
-            let (sin, cos) = cached.frame.rotation.sin_cos();
-            let at = |p: Pos| {
-                at(Pos::new(
-                    center.x + (p.x - center.x) * cos - (p.y - center.y) * sin,
-                    center.y + (p.x - center.x) * sin + (p.y - center.y) * cos,
-                ))
-            };
-            for (path, color, opacity) in &cached.paths {
-                let mut path = path.clone();
-                let bounds = cached.frame.map_bounds(Rect {
-                    x: path.bounds.origin.x.as_f32(),
-                    y: path.bounds.origin.y.as_f32(),
-                    w: path.bounds.size.width.as_f32(),
-                    h: path.bounds.size.height.as_f32(),
-                });
-                path.bounds = Bounds::new(
-                    point(
-                        px(origin.x + bounds.x * scale),
-                        px(origin.y + bounds.y * scale),
-                    ),
-                    size(px(bounds.w * scale), px(bounds.h * scale)),
-                );
-                for vertex in &mut path.vertices {
-                    vertex.xy_position = at(Pos::new(
-                        vertex.xy_position.x.as_f32(),
-                        vertex.xy_position.y.as_f32(),
-                    ));
-                }
-                let alpha = (cached.mark.style.opacity * opacity * 255.).round() as u32;
-                window.paint_path(
-                    path,
-                    rgba(
-                        (u32::from(color[0]) << 24)
-                            | (u32::from(color[1]) << 16)
-                            | (u32::from(color[2]) << 8)
-                            | alpha,
-                    ),
-                );
-            }
             let clip = Bounds::new(point(px(0.), px(0.)), window.viewport_size())
                 .intersect(&window.content_mask().bounds);
-            for (path, color, opacity) in
-                text_layers(&cached.text, at, |bounds| bounds.intersects(&clip))
-            {
+            let key = (origin, scale, cached.frame.rotation, clip);
+            let mut painted = cached.painted.borrow_mut();
+            if painted.as_ref().is_none_or(|painted| painted.key != key) {
+                *painted = Some(PaintedMark {
+                    key,
+                    paths: cached.paint_paths(origin, scale, clip),
+                });
+            }
+            for (path, color, opacity) in &painted.as_ref().unwrap().paths {
                 let alpha = (cached.mark.style.opacity * opacity * 255.).round() as u32;
                 window.paint_path(
-                    path,
+                    path.clone(),
                     rgba(
                         (u32::from(color[0]) << 24)
                             | (u32::from(color[1]) << 16)
@@ -206,14 +180,46 @@ impl PreviewCache {
         }
     }
 }
-type NativePath = (gpui_kit::Path<Pixels>, [u8; 3], f32);
+
+impl CachedMark {
+    fn paint_paths(&self, origin: Pos, scale: f32, clip: Bounds<Pixels>) -> PaintedPaths {
+        let center = self.frame.center();
+        let (sin, cos) = self.frame.rotation.sin_cos();
+        let at = |p: Pos| {
+            point(
+                px(origin.x + (center.x + (p.x - center.x) * cos - (p.y - center.y) * sin) * scale),
+                px(origin.y + (center.y + (p.x - center.x) * sin + (p.y - center.y) * cos) * scale),
+            )
+        };
+        let mut paths: PaintedPaths = self
+            .paths
+            .iter()
+            .filter_map(|(path, color, opacity)| {
+                Some((
+                    crate::vector_path::build(path, gpui_kit::FillRule::NonZero, |p| {
+                        at(Pos::new(p.x, p.y))
+                    })?,
+                    *color,
+                    *opacity,
+                ))
+            })
+            .collect();
+        paths.extend(
+            text_layers(&self.text, at, |bounds| bounds.intersects(&clip))
+                .into_iter()
+                .filter_map(|(path, color, opacity)| Some((native_path(&path)?, color, opacity))),
+        );
+        paths
+    }
+}
+type NativePath = (Path, [u8; 3], f32);
 type NativePaths = Vec<NativePath>;
 fn body_paths(mark: &Mark) -> NativePaths {
     if mark.tool == Tool::Marker {
         return mark
             .marker_layers()
             .into_iter()
-            .filter_map(|(path, color)| Some((native_path(&path)?, color, 1.)))
+            .map(|(path, color)| (path, color, 1.))
             .collect();
     }
     let color = COLORS[mark.style.color];
@@ -222,12 +228,7 @@ fn body_paths(mark: &Mark) -> NativePaths {
     }
     let path = mark.body_path();
     if mark.is_line_dot() {
-        let result: NativePaths = path
-            .as_ref()
-            .and_then(native_path)
-            .into_iter()
-            .map(|p| (p, color, 1.))
-            .collect();
+        let result: NativePaths = path.into_iter().map(|p| (p, color, 1.)).collect();
         return result;
     }
     if mark.tool == Tool::Redact {
@@ -243,14 +244,12 @@ fn body_paths(mark: &Mark) -> NativePaths {
     let mut combined = PathBuilder::new();
     if mark.tool.is_shape() && mark.style.fill != Fill::None {
         let body = mark.body_path().unwrap();
-        if let Some(fill) = native_path(&body) {
-            let alpha = if mark.style.fill == Fill::Solid {
-                1.
-            } else {
-                40. / 255.
-            };
-            result.push((fill, mark.style.fill_color(), alpha));
-        }
+        let alpha = if mark.style.fill == Fill::Solid {
+            1.
+        } else {
+            40. / 255.
+        };
+        result.push((body.clone(), mark.style.fill_color(), alpha));
         if mark.style.fill == Fill::Hatch
             && let Some(hatch) = shapes::hatch_path(&body, mark.bounds(), mark.style.scale)
                 .and_then(|path| {
@@ -262,7 +261,6 @@ fn body_paths(mark: &Mark) -> NativePaths {
                         1.,
                     )
                 })
-                .and_then(|path| native_path(&path))
         {
             result.push((hatch, color, 150. / 255.));
         }
@@ -306,7 +304,7 @@ fn body_paths(mark: &Mark) -> NativePaths {
     if let Some(symbol) = mark.box_symbol() {
         combined.push_path(&symbol);
     }
-    if let Some(path) = combined.finish().and_then(|path| native_path(&path)) {
+    if let Some(path) = combined.finish() {
         result.push((path, color, 1.));
     }
     result
@@ -342,16 +340,16 @@ fn text_layers(
     at: impl Fn(Pos) -> gpui_kit::Point<Pixels>,
     visible: impl Fn(Bounds<Pixels>) -> bool,
 ) -> NativePaths {
-    let mut layers: [Option<NativePath>; 2] = [None, None];
+    let mut layers: [Option<(PathBuilder, [u8; 3], f32)>; 2] = [None, None];
     for part in parts {
         for (i, (source, color, opacity)) in part.mesh.iter().enumerate() {
-            let b = source.bounds;
+            let b = source.bounds();
             let at = |p: Pos| at(Pos::new(p.x + part.origin.x, p.y + part.origin.y));
             let corners = Rect {
-                x: b.origin.x.as_f32(),
-                y: b.origin.y.as_f32(),
-                w: b.size.width.as_f32(),
-                h: b.size.height.as_f32(),
+                x: b.x(),
+                y: b.y(),
+                w: b.width(),
+                h: b.height(),
             }
             .corners()
             .map(at);
@@ -363,24 +361,29 @@ fn text_layers(
                 continue;
             }
             let layer = if part.mesh.len() == 2 { i } else { 1 };
-            let (path, _, _) = layers[layer].get_or_insert_with(|| {
-                let mut path = gpui_kit::Path::new(bounds.origin);
-                path.bounds = bounds;
-                (path, *color, *opacity)
-            });
-            path.bounds = path.bounds.union(&bounds);
-            path.vertices
-                .extend(source.vertices.iter().map(|vertex| gpui_kit::PathVertex {
-                    xy_position: at(Pos::new(
-                        vertex.xy_position.x.as_f32(),
-                        vertex.xy_position.y.as_f32(),
-                    )),
-                    st_position: vertex.st_position,
-                    content_mask: vertex.content_mask,
-                }));
+            let (path, _, _) =
+                layers[layer].get_or_insert_with(|| (PathBuilder::new(), *color, *opacity));
+            let origin = at(Pos::new(0., 0.));
+            let x = at(Pos::new(1., 0.)) - origin;
+            let y = at(Pos::new(0., 1.)) - origin;
+            let transform = Transform::from_row(
+                x.x.as_f32(),
+                x.y.as_f32(),
+                y.x.as_f32(),
+                y.y.as_f32(),
+                origin.x.as_f32(),
+                origin.y.as_f32(),
+            );
+            if let Some(source) = source.clone().transform(transform) {
+                path.push_path(&source);
+            }
         }
     }
-    layers.into_iter().flatten().collect()
+    layers
+        .into_iter()
+        .flatten()
+        .filter_map(|(path, color, opacity)| Some((path.finish()?, color, opacity)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -394,12 +397,7 @@ fn paths(mark: &Mark) -> NativePaths {
     paths
 }
 
-fn outlined_text(
-    path: &Path,
-    font_size: f32,
-    scale: f32,
-    color: [u8; 3],
-) -> Vec<(gpui_kit::Path<Pixels>, [u8; 3], f32)> {
+fn outlined_text(path: &Path, font_size: f32, scale: f32, color: [u8; 3]) -> NativePaths {
     let edge = if color.iter().map(|c| u32::from(*c)).sum::<u32>() < 280 {
         255
     } else {
@@ -413,13 +411,10 @@ fn outlined_text(
             ..Default::default()
         },
         1.,
-    ) && let Some(outline) = native_path(&outline)
-    {
+    ) {
         result.push((outline, [edge; 3], 1.));
     }
-    if let Some(path) = native_path(path) {
-        result.push((path, color, 1.));
-    }
+    result.push((path.clone(), color, 1.));
     result
 }
 
@@ -494,23 +489,10 @@ pub fn fill_icon(fill: Fill, color: gpui_kit::Hsla) -> impl gpui_kit::IntoElemen
     .size(px(20.))
 }
 
-fn native_path(path: &Path) -> Option<gpui_kit::Path<Pixels>> {
-    let mut builder = gpui_kit::PathBuilder::fill().with_style(gpui_kit::PathStyle::Fill(
-        gpui_kit::FillOptions::default().with_fill_rule(gpui_kit::FillRule::NonZero),
-    ));
-    let at = |p: tiny_skia::Point| point(px(p.x), px(p.y));
-    for segment in path.segments() {
-        match segment {
-            tiny_skia::PathSegment::MoveTo(p) => builder.move_to(at(p)),
-            tiny_skia::PathSegment::LineTo(p) => builder.line_to(at(p)),
-            tiny_skia::PathSegment::QuadTo(c, p) => builder.curve_to(at(p), at(c)),
-            tiny_skia::PathSegment::CubicTo(a, b, p) => {
-                builder.cubic_bezier_to(at(p), at(a), at(b))
-            }
-            tiny_skia::PathSegment::Close => builder.close(),
-        }
-    }
-    builder.build().ok()
+fn native_path(path: &Path) -> Option<gpui_kit::Path> {
+    crate::vector_path::build(path, gpui_kit::FillRule::NonZero, |p| {
+        point(px(p.x), px(p.y))
+    })
 }
 
 /// Match the other toolbar glyphs' 16-pixel square and stroke weight.
@@ -766,13 +748,13 @@ mod tests {
         let visible = text_layers(&parts, at, |b| b.intersects(&viewport));
         assert_eq!(all.len(), 2);
         assert_eq!(visible.len(), 2);
-        let vertices = |paths: &NativePaths| {
+        let points = |paths: &NativePaths| {
             paths
                 .iter()
-                .map(|(p, _, _)| p.vertices.len())
+                .map(|(p, _, _)| p.points().len())
                 .sum::<usize>()
         };
-        assert!(vertices(&visible) < vertices(&all) / 8);
+        assert!(points(&visible) < points(&all) / 8);
         assert!(
             text_layers(&parts, at, |b| b.intersects(&Bounds::new(
                 point(px(-100.), px(-100.)),
@@ -937,25 +919,21 @@ mod tests {
         assert!(!paths(&short).is_empty());
     }
 
-    fn covers(paths: &[(gpui_kit::Path<Pixels>, [u8; 3], f32)], p: Pos) -> bool {
-        paths.iter().any(|(path, _, _)| {
-            path.vertices.as_chunks::<3>().0.iter().any(|triangle| {
-                let at = |i: usize| {
-                    Pos::new(
-                        triangle[i].xy_position.x.as_f32(),
-                        triangle[i].xy_position.y.as_f32(),
-                    )
-                };
-                let cross = |a: Pos, b: Pos| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-                let signs = [
-                    cross(at(0), at(1)),
-                    cross(at(1), at(2)),
-                    cross(at(2), at(0)),
-                ];
-                signs.iter().all(|value| *value >= -0.001)
-                    || signs.iter().all(|value| *value <= 0.001)
-            })
-        })
+    fn covers(paths: &[NativePath], p: Pos) -> bool {
+        let mut pixel = Pixmap::new(1, 1).unwrap();
+        for (path, _, _) in paths {
+            pixel.fill_path(
+                path,
+                &Paint {
+                    anti_alias: false,
+                    ..Default::default()
+                },
+                FillRule::Winding,
+                Transform::from_translate(0.5 - p.x, 0.5 - p.y),
+                None,
+            );
+        }
+        pixel.pixels()[0].alpha() != 0
     }
     #[test]
     fn coincident_line_endpoints_paint_a_filled_dot_in_preview_and_export() {
@@ -1267,7 +1245,7 @@ mod tests {
             assert_eq!(
                 cache.marks[0].paths.as_ptr(),
                 mesh,
-                "Rotation reuses tessellated geometry"
+                "Rotation reuses cached vector outlines"
             );
             let (png, bounds) = doc.png(None).unwrap();
             assert_eq!(

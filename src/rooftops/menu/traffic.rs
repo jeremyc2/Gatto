@@ -218,11 +218,15 @@ impl VehiclePainter<'_> {
         if face.len() < 3 {
             return;
         }
-        let mut path = gpui_kit::Path::new(at(face[0]));
+        let mut path = gpui_kit::PathBuilder::fill();
+        path.move_to(at(face[0]));
         for &point in &face[1..] {
             path.line_to(at(point));
         }
-        self.window.paint_path(path, rgb(ink));
+        path.close();
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, rgb(ink));
+        }
     }
 
     fn side(&mut self, [x, y, w, h]: [f32; 4], ink: u32) {

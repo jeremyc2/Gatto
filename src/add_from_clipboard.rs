@@ -285,7 +285,8 @@ impl AddFromClipboard {
                 match result {
                     Ok(receipt) => {
                         if let Some(snippet) = receipt.snippet {
-                            cx.dismiss_system_notification(&receipt.item.notification_tag());
+                            cx.dismiss_system_notification(&receipt.item.notification_tag())
+                                .detach();
                             cx.write_to_clipboard(ClipboardItem::new_string(snippet));
                             show_notification(
                                 cx,

@@ -838,10 +838,11 @@ preview geometry and measurement. A separate bounded line cache reuses unchanged
 shaping as paragraphs are edited. Shaped outlines retain positioned words,
 splitting unbroken runs into short fragments while preserving CoreText glyph
 placement. The native preview
-shares bounded fragment meshes across edits, movement, and reflow, transforms only
+shares bounded fragment outlines across edits, movement, and reflow, transforms only
 visible fragments, and submits two combined text layers for outline and ink.
-Editing does not tessellate a whole paragraph on every keystroke; PNG export still
-uses the shared vector outlines and bitmap glyphs.
+Editing reuses unchanged fragments; frame painting combines visible outlines
+through GPUI's public path builder. PNG export uses the shared vector outlines
+and bitmap glyphs.
 `image_preview/editor/text_input.rs` implements GPUI's native `EntityInputHandler`
 over those same line boxes and rotated coordinates. It only paints the caret,
 composition underline, and translucent text selection; the annotation renderer
@@ -910,11 +911,15 @@ Input focus keeps typing and clipboard shortcuts inside the textarea. The
 attachment's ordered-list icon is present whenever markers exist, even if every
 description is blank. Design sources are in [numbered marker research](design/numbered-markers.md).
 
-`annotation/preview.rs` caches tessellated native GPUI geometry per
+`annotation/preview.rs` caches editable vector outlines per
 mark; pointer updates rebuild changed geometry only, without copying base pixels,
 allocating full-image layers or encoding PNGs. The same
 paths feed the `tiny-skia` export rasterizer. Opaque vector marks reuse their
-local mesh during rotation; frame painting transforms its vertices and bounds.
+local outlines during rotation; `vector_path.rs` maps their control points into
+GPUI's opaque native paths at paint time. Each mark retains the converted paths
+for its current origin, scale, rotation, and visible clip, so unchanged frames
+reuse them. Rooftops uses the same converter for
+cached harbor outlines and builds the cat from cached rounded body parts.
 `annotation/raster.rs` caches composed textures for translucent marks and marks
 containing bitmap glyphs. It uses the same whole-mark painter as PNG export,
 compositing opacity once after fill, stroke, glyph outlines, and color bitmaps.

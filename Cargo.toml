@@ -193,6 +193,11 @@ jsonschema = { version = "0.61.0", default-features = false }
 lto = "thin"
 strip = true
 
+# Optimize GPUI's CPU path tiler in development while retaining debug assertions.
+[profile.dev.package.gpui-pre]
+opt-level = 2
+debug-assertions = true
+
 # Optimize the shipping app's generated code together, retaining fast dependency
 # builds and the existing unwind behavior at native callback boundaries.
 [profile.release.package.gatto]

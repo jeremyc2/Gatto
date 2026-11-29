@@ -32,6 +32,7 @@ mod schema_tests;
 mod settings;
 mod theme;
 mod updater;
+mod vector_path;
 mod video;
 mod window_limits;
 
@@ -589,6 +590,7 @@ impl MainWindow {
         let minimum_size = size(app::MINIMUM_WINDOW_WIDTH, px(600.));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(
+                None,
                 size(app::default_window_width(cx), minimum_size.height),
                 cx,
             )),
