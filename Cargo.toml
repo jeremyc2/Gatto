@@ -3,7 +3,7 @@ name = "gatto"
 version = "0.24.10"
 edition = "2024"
 default-run = "Gatto"
-rust-version = "1.90"
+rust-version = "1.101"
 description = "A lightweight GPUI menu bar app for uploading GitHub image and video attachments"
 license = "MIT"
 readme = "README.md"
@@ -29,7 +29,7 @@ required-features = ["walkthrough-screenshots"]
 anyhow = "1"
 async-channel = "2"
 ciborium = "0.2.2"
-gpui-kit = "=0.11.0"
+gpui-kit = "=1.2.0"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -187,7 +187,7 @@ windows = { version = "0.101", features = [
 embed-resource = "3"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+gpui-kit = { version = "=1.2.0", features = ["test-support"] }
 jsonschema = { version = "0.61.0", default-features = false }
 
 [profile.release]
@@ -195,7 +195,7 @@ lto = "thin"
 strip = true
 
 # Optimize GPUI's CPU path tiler in development while retaining debug assertions.
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 2
 debug-assertions = true
 

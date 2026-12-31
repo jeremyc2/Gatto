@@ -50,6 +50,7 @@ Install [Bun](https://bun.sh/docs/installation), then clone and run the project:
 ```sh
 git clone https://github.com/jeremyc2/Gatto.git
 cd Gatto
+rustup update stable
 rustup component add rustfmt clippy
 cargo fetch --locked
 bun --no-env-file scripts/prepare-video-encoders.ts
@@ -57,7 +58,8 @@ cargo run
 ```
 
 Entering this repository selects the stable toolchain in `rust-toolchain.toml`,
-including formatter and linter components. Follow the
+including formatter and linter components. Gatto requires Rust 1.101 or newer.
+Follow the
 [app setup guide](docs/SETUP.md#2-connect-github-cli) for GitHub CLI authentication
 before trying uploads. To create a complete optimized app with bundled codec
 helpers, run `./scripts/build-app.sh --release`. A bare `cargo build --release`
@@ -438,13 +440,14 @@ for packaging a local build.
 
 ## Dependencies
 
-The app uses Rust, GPUI, and GPUI Kit. GPUI Kit is pinned to `0.11.0`, which pins
-and re-exports its compatible GPUI `0.3.14` snapshot. Import GPUI through that
-facade; upgrade the pair together. Check `Cargo.toml` for the minimum Rust version
-and `rust-toolchain.toml` for the selected toolchain.
+The app uses Rust, GPUI, and GPUI Kit. GPUI Kit is pinned to `1.2.0`, which pins
+and re-exports its compatible GPUI `0.3.0` snapshot. Import GPUI through that
+facade and upgrade the pair together. Window creation returns a task. Await it
+before using the window handle or root view. Check `Cargo.toml` for the minimum
+Rust version and `rust-toolchain.toml` for the selected toolchain.
 
 Gatto uses the default GPUI backend and component/assets features.
-GPUI Fast 0.1.19 and its additional GPU/platform packages are optional
+GPUI Fast 0.1.25 and its additional GPU/platform packages are optional
 lockfile entries, not enabled app dependencies. No new runtime, WebView, or
 syntax-highlighting feature is enabled. All added packages use crates.io and
 pass the existing advisory, license, and source policy. Keep the README size

@@ -62,15 +62,12 @@ The upstream advisory currently lists no patched version.
 
 ### Open maintenance notices
 
-RustSec reports five informational, transitive “unmaintained” notices. None is a
+RustSec reports two informational, transitive “unmaintained” notices. None is a
 known vulnerability, none is a direct dependency, and no advisory is suppressed:
 
 | Advisory            | Package                | Introduced through                      | Current disposition                                      |
 | ------------------- | ---------------------- | --------------------------------------- | -------------------------------------------------------- |
-| `RUSTSEC-2024-0384` | `instant 0.1.13`       | GPUI Base/Component                     | Monitor GPUI releases for migration to `web-time`.       |
 | `RUSTSEC-2024-0436` | `paste 1.0.15`         | GPUI Component, Metal, and image codecs | Monitor upstream migration to `pastey` or native macros. |
-| `RUSTSEC-2025-0134` | `rustls-pemfile 2.2.0` | GPUI Kit assets' HTTP stack             | Monitor upstream migration to `rustls-pki-types`.        |
-| `RUSTSEC-2026-0206` | `rustybuzz 0.20.1`     | GPUI SVG/text rendering                 | Monitor upstream migration to `harfrust`.                |
 | `RUSTSEC-2026-0192` | `ttf-parser 0.25.1`    | GPUI font/SVG rendering                 | Monitor upstream migration to `skrifa`.                  |
 
 Replacing these packages locally would require patching or forking GPUI and its

@@ -35,7 +35,7 @@ pub(super) fn render(output: &std::path::Path) -> Result<()> {
         theme::apply_dark_theme(cx);
         theme::set_ui_font_size(CAPTURE_UI_FONT_SIZE, cx);
     });
-    let (handle, preview) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -49,7 +49,8 @@ pub(super) fn render(output: &std::path::Path) -> Result<()> {
             cx,
             |_, cx| cx.new(image_preview::ImagePreview::for_annotation_demo),
         )
-    })?;
+    });
+    let (handle, preview) = finish_opening(&cx, opening)?;
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
