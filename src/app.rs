@@ -308,8 +308,10 @@ pub struct UploaderApp {
     settings_open: bool,
     recording_global_shortcut: bool,
     shortcut_modifier_hint: bool,
+    log_opening: Option<gpui_kit::Task<()>>,
     log_window: Option<(AnyWindowHandle, Entity<LogViewer>)>,
     preview_open: bool,
+    preview_opening: Option<gpui_kit::Task<()>>,
     preview_window: Option<(AnyWindowHandle, Entity<ImagePreview>)>,
     menu_bar: MenuBarController,
     global_shortcut: GlobalShortcutController,
@@ -317,6 +319,7 @@ pub struct UploaderApp {
     updater: Entity<Updater>,
     _update_subscription: Subscription,
     header_mark: Arc<Image>,
+    rooftops_opening: Option<gpui_kit::Task<()>>,
     rooftops_window: Option<AnyWindowHandle>,
     rooftops_view: Option<Entity<crate::rooftops::Rooftops>>,
     rooftops_progress: crate::rooftops_score::replay::SavedProgress,
@@ -435,8 +438,10 @@ impl UploaderApp {
             settings_open: false,
             recording_global_shortcut: false,
             shortcut_modifier_hint: false,
+            log_opening: None,
             log_window: None,
             preview_open: false,
+            preview_opening: None,
             preview_window: None,
             menu_bar: controllers.menu_bar,
             global_shortcut: controllers.global_shortcut,
@@ -447,6 +452,7 @@ impl UploaderApp {
                 ImageFormat::Png,
                 include_bytes!("../packaging/app-cat-pixel.png").to_vec(),
             )),
+            rooftops_opening: None,
             rooftops_window: None,
             rooftops_view: None,
             rooftops_progress,
@@ -2696,45 +2702,55 @@ impl UploaderApp {
         {
             return;
         }
-        match crate::theme::open_window(
+        if self.rooftops_opening.is_some() {
+            return;
+        }
+        let data_path = self.rooftops_data_path.clone();
+        let result = crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(960.), px(600.)), cx)),
                 window_min_size: Some(size(px(680.), px(440.))),
                 ..Default::default()
             },
             cx,
-            |window, cx| {
+            move |window, cx| {
                 window.set_window_title("Rooftops");
-                let game = cx.new(|cx| {
-                    crate::rooftops::Rooftops::new(window, cx, self.rooftops_data_path.clone())
-                });
+                let game = cx.new(|cx| crate::rooftops::Rooftops::new(window, cx, data_path));
                 window.focus(&game.read(cx).focus_handle(cx), cx);
                 game
             },
-        ) {
-            Ok((handle, game)) => {
-                self.observe_rooftops(&game, cx);
-                handle
-                    .update(cx, |_, window, cx| {
-                        game.update(cx, |game, cx| {
-                            if let Some(scorecard) = scorecard {
-                                game.show_scorecard(scorecard, window, cx);
-                            }
-                            if discover {
-                                game.discover(cx);
-                            }
-                        });
-                    })
-                    .ok();
-                self.rooftops_view = Some(game);
-                self.rooftops_window = Some(handle);
-            }
-            Err(error) => {
-                self.diagnostics
-                    .error(format!("Could not open Rooftops: {error}"));
-                window.push_notification(Notification::error("Could not open Rooftops."), cx);
-            }
-        }
+        );
+        self.rooftops_opening = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = result.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.rooftops_opening = None;
+                match result {
+                    Ok((handle, game)) => {
+                        this.observe_rooftops(&game, cx);
+                        handle
+                            .update(cx, |_, window, cx| {
+                                game.update(cx, |game, cx| {
+                                    if let Some(scorecard) = scorecard {
+                                        game.show_scorecard(scorecard, window, cx);
+                                    }
+                                    if discover {
+                                        game.discover(cx);
+                                    }
+                                });
+                            })
+                            .ok();
+                        this.rooftops_view = Some(game);
+                        this.rooftops_window = Some(handle);
+                    }
+                    Err(error) => {
+                        this.diagnostics
+                            .error(format!("Could not open Rooftops: {error}"));
+                        window
+                            .push_notification(Notification::error("Could not open Rooftops."), cx);
+                    }
+                }
+            });
+        }));
     }
 
     fn open_log_window(
@@ -2743,6 +2759,9 @@ impl UploaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.log_opening.is_some() {
+            return;
+        }
         if let Some((log_window, log_view)) = self.log_window.clone() {
             if log_window
                 .update(cx, |_, window, _| window.activate_window())
@@ -2777,20 +2796,26 @@ impl UploaderApp {
             });
             cx.new(|cx| LogViewer::new(diagnostics, cx))
         });
-        match result {
-            Ok(result) => self.log_window = Some(result),
-            Err(error) => {
-                self.diagnostics.error(format!(
-                    "Could not open the application logs window: {error}"
-                ));
-                window.push_notification(
-                    Notification::error(
-                        "Could not open Application logs. See the menu bar and try again.",
-                    ),
-                    cx,
-                );
-            }
-        }
+        self.log_opening = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = result.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.log_opening = None;
+                match result {
+                    Ok(result) => this.log_window = Some(result),
+                    Err(error) => {
+                        this.diagnostics.error(format!(
+                            "Could not open the application logs window: {error}"
+                        ));
+                        window.push_notification(
+                            Notification::error(
+                                "Could not open Application logs. See the menu bar and try again.",
+                            ),
+                            cx,
+                        );
+                    }
+                }
+            });
+        }));
     }
 
     fn open_attachment_preview(
@@ -2822,6 +2847,9 @@ impl UploaderApp {
                 }
             })
             .detach();
+            return;
+        }
+        if self.preview_opening.is_some() {
             return;
         }
         let preview_name = image.name.clone();
@@ -2886,36 +2914,45 @@ impl UploaderApp {
             window.focus(&focus, cx);
             preview
         });
-        match result {
-            Ok((handle, preview)) => {
-                cx.subscribe(
-                    &preview,
-                    move |this, preview, event: &crate::image_preview::AppliedAnnotation, cx| {
-                        let result = this.apply_annotations(event);
-                        if result.is_ok() {
-                            this.save_project(cx);
-                        }
-                        let _ = handle.update(cx, |_, window, cx| {
-                            preview.update(cx, |preview, cx| {
-                                preview.annotation_saved(event.id, result, window, cx);
-                            });
-                        });
-                        cx.notify();
-                    },
-                )
-                .detach();
-                self.preview_window = Some((handle, preview));
-                self.preview_open = true;
-            }
-            Err(error) => {
-                self.diagnostics
-                    .error(format!("Could not open image preview: {error}"));
-                window.push_notification(
-                    Notification::error("Could not open the image preview."),
-                    cx,
-                );
-            }
-        }
+        self.preview_opening = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = result.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.preview_opening = None;
+                match result {
+                    Ok((handle, preview)) => {
+                        cx.subscribe(
+                            &preview,
+                            move |this,
+                                  preview,
+                                  event: &crate::image_preview::AppliedAnnotation,
+                                  cx| {
+                                let result = this.apply_annotations(event);
+                                if result.is_ok() {
+                                    this.save_project(cx);
+                                }
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    preview.update(cx, |preview, cx| {
+                                        preview.annotation_saved(event.id, result, window, cx);
+                                    });
+                                });
+                                cx.notify();
+                            },
+                        )
+                        .detach();
+                        this.preview_window = Some((handle, preview));
+                        this.preview_open = true;
+                    }
+                    Err(error) => {
+                        this.diagnostics
+                            .error(format!("Could not open image preview: {error}"));
+                        window.push_notification(
+                            Notification::error("Could not open the image preview."),
+                            cx,
+                        );
+                    }
+                }
+            });
+        }));
     }
 
     fn note_preview_closed(&mut self, removed: bool, cx: &mut Context<Self>) {
@@ -4439,6 +4476,26 @@ mod tests {
         });
         let view = captured.borrow().clone().unwrap();
         (view, window_cx)
+    }
+
+    #[gpui_kit::test]
+    fn repeated_log_requests_share_one_window_while_opening(cx: &mut TestAppContext) {
+        let (view, cx) = upload_window(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                for _ in 0..2 {
+                    app.open_log_window(&gpui_kit::ClickEvent::default(), window, cx);
+                }
+                assert!(app.log_opening.is_some());
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(cx.windows().len(), 2);
+            let app = view.read(cx);
+            assert!(app.log_opening.is_none());
+            assert!(app.log_window.is_some());
+        });
     }
 
     #[gpui_kit::test]

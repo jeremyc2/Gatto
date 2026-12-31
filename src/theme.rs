@@ -37,13 +37,13 @@ mod tests;
 pub fn open_window<V: gpui_kit::Render>(
     options: gpui_kit::WindowOptions,
     cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut App) -> gpui_kit::Entity<V>,
-) -> anyhow::Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>)> {
+    build: impl FnOnce(&mut Window, &mut App) -> gpui_kit::Entity<V> + 'static,
+) -> gpui_kit::Task<anyhow::Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>)>> {
     let full_size_content = options
         .titlebar
         .as_ref()
         .is_some_and(|titlebar| titlebar.appears_transparent);
-    gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         #[cfg(windows)]
         crate::desktop::set_window_icon(window);
         let view = build(window, cx);

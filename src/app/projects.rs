@@ -502,6 +502,7 @@ impl UploaderApp {
             || self.import_busy()
             || self.project_state.saving
             || self.preview_open
+            || self.preview_opening.is_some()
             || self.menu_bar.add_from_clipboard_busy()
     }
 
@@ -978,6 +979,7 @@ impl UploaderApp {
             || self.project_state.saving
             || self.project_state.error.is_some()
             || self.preview_open
+            || self.preview_opening.is_some()
     }
 
     pub(super) fn pending_work_dialog(
@@ -2825,9 +2827,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn closing_a_retained_clean_preview_does_not_block_workspace_switches(cx: &mut TestAppContext) {
+        let executor = cx.foreground_executor().clone();
         let (view, cx) = super::super::tests::upload_window(cx);
-        cx.update(|_, cx| {
-            let (handle, preview) = crate::theme::open_window(
+        let opening = cx.update(|_, cx| {
+            crate::theme::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         Default::default(),
@@ -2838,7 +2841,9 @@ mod tests {
                 cx,
                 |_, cx| cx.new(|cx| ImagePreview::new(vec![], 0, cx)),
             )
-            .unwrap();
+        });
+        let (handle, preview) = executor.block_test(opening).unwrap();
+        cx.update(|_, cx| {
             view.update(cx, |app, cx| {
                 app.preview_window = Some((handle, preview));
                 app.preview_open = true;
@@ -2870,7 +2875,11 @@ mod tests {
             window.draw(cx).clear(cx);
             assert!(window.has_active_dialog(cx));
         });
+        // The focused dialog button activates when Enter is released.
         cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+        });
         cx.run_until_parked();
         cx.update(|_, cx| {
             view.update(cx, |app, _| {

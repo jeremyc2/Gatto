@@ -168,8 +168,7 @@ fn main() {
             let main = check_main.clone();
             cx.defer(move |cx| {
                 if !updater::Updater::shared(cx).read(cx).check_for_updates() {
-                    let (handle, _) = main.show(cx);
-                    let _ = handle.update(cx, |_, window, cx| {
+                    main.show_with(cx, |_, window, cx| {
                         drop(window.prompt(
                             gpui_kit::PromptLevel::Info,
                             "Update checking is unavailable",
@@ -195,8 +194,9 @@ fn main() {
             cx.on_action(move |_: &application_menu::OpenAbout, cx| {
                 let main = about_main.clone();
                 cx.defer(move |cx| {
-                    let (handle, _) = main.show(cx);
-                    let _ = handle.update(cx, |_, window, cx| application_menu::show_about_windows(window, cx));
+                    main.show_with(cx, |_, window, cx| {
+                        application_menu::show_about_windows(window, cx);
+                    });
                 });
             });
         }
@@ -208,10 +208,12 @@ fn main() {
         });
         let recent_main = controller.clone();
         cx.on_action(move |action: &application_menu::OpenRecentProject, cx| {
-            let main = recent_main.clone(); let path = action.path.clone();
+            let main = recent_main.clone();
+            let path = action.path.clone();
             cx.defer(move |cx| {
-                let (handle, view) = main.show(cx);
-                let _ = handle.update(cx, |_, window, cx| view.update(cx, |this, cx| this.request_workspace(Some(path), window, cx)));
+                main.show_with(cx, move |this, window, cx| {
+                    this.request_workspace(Some(path), window, cx);
+                });
             });
         });
         // Component toasts remain in-app. This handler serves Gatto's windowless
@@ -283,15 +285,12 @@ fn main() {
             Err(error) => {
                 diagnostics.error(format!("Desktop menu setup failed: {error}"));
                 if !login_launch || cfg!(windows) {
-                    let (handle, view) = controller.show(cx);
-                    let _ = handle.update(cx, |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            this.report_menu_bar_error(
-                                format!("Desktop menu setup failed: {error}"),
-                                window,
-                                cx,
-                            );
-                        });
+                    controller.show_with(cx, move |this, window, cx| {
+                        this.report_menu_bar_error(
+                            format!("Desktop menu setup failed: {error}"),
+                            window,
+                            cx,
+                        );
                     });
                 }
                 return;
@@ -324,15 +323,12 @@ fn handle_open_request(request: open_request::OpenRequest, main: &MainWindow, cx
         #[cfg(windows)]
         OpenRequest::Reopen => main.reopen(cx),
         request => {
-            let (handle, view) = main.show(cx);
-            let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |this, cx| match request {
-                    OpenRequest::Files(paths) => this.stage_opened_files(paths, window, cx),
-                    OpenRequest::Invalid(error) => this.report_open_error(error, window, cx),
-                    OpenRequest::Action(_) => unreachable!(),
-                    #[cfg(windows)]
-                    OpenRequest::Reopen => unreachable!(),
-                });
+            main.show_with(cx, move |this, window, cx| match request {
+                OpenRequest::Files(paths) => this.stage_opened_files(paths, window, cx),
+                OpenRequest::Invalid(error) => this.report_open_error(error, window, cx),
+                OpenRequest::Action(_) => unreachable!(),
+                #[cfg(windows)]
+                OpenRequest::Reopen => unreachable!(),
             });
         }
     }
@@ -352,8 +348,13 @@ impl From<CustomUrlAction> for MenuAction {
 #[derive(Clone)]
 struct MainWindow(Rc<RefCell<MainWindowState>>);
 
+type MainView = (AnyWindowHandle, Entity<UploaderApp>);
+type MainAction = Box<dyn FnOnce(Option<MainView>, &mut App)>;
+
 struct MainWindowState {
-    current: Option<(AnyWindowHandle, Entity<UploaderApp>)>,
+    pending_actions: Vec<MainAction>,
+    opening_composer: bool,
+    current: Option<MainView>,
     composer: Option<(AnyWindowHandle, Entity<image_composer::ImageComposer>)>,
     diagnostics: Diagnostics,
     menu_bar: MenuBarController,
@@ -368,6 +369,8 @@ impl MainWindow {
         shortcut: GlobalShortcutController,
     ) -> Self {
         Self(Rc::new(RefCell::new(MainWindowState {
+            pending_actions: Vec::new(),
+            opening_composer: false,
             current: None,
             composer: None,
             add_from_clipboard: add_from_clipboard::AddFromClipboard::new(
@@ -389,12 +392,9 @@ impl MainWindow {
                 // Existing workspace transitions finish before we choose its writer.
                 loop {
                     let waiting = cx.update(|cx| {
-                        controller
-                            .0
-                            .borrow()
-                            .current
-                            .as_ref()
-                            .is_some_and(|(_, view)| {
+                        let state = controller.0.borrow();
+                        !state.pending_actions.is_empty()
+                            || state.current.as_ref().is_some_and(|(_, view)| {
                                 view.read(cx).add_from_clipboard_waiting_for_workspace()
                             })
                     });
@@ -440,7 +440,13 @@ impl MainWindow {
     }
 
     fn is_presented(&self, cx: &mut App) -> bool {
-        self.0.borrow().current.clone().is_some_and(|(handle, _)| {
+        let state = self.0.borrow();
+        if !state.pending_actions.is_empty() {
+            return true;
+        }
+        let current = state.current.clone();
+        drop(state);
+        current.is_some_and(|(handle, _)| {
             handle
                 .update(cx, |_, window, _| window_limits::is_presented(window))
                 .unwrap_or(false)
@@ -455,25 +461,24 @@ impl MainWindow {
             match settings::AppSettings::load() {
                 Ok(settings) => settings.owner.is_some(),
                 Err(error) => {
-                    let (handle, view) = self.show(cx);
-                    let _ = handle.update(cx, |_, window, cx| {
-                        view.update(cx, |view, cx| {
-                            view.report_open_error(error.to_string(), window, cx)
-                        });
+                    self.show_with(cx, move |view, window, cx| {
+                        view.report_open_error(error.to_string(), window, cx)
                     });
                     return;
                 }
             }
         };
         if !has_owner {
-            let (handle, view) = self.show(cx);
-            let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| view.require_import_setup(window, cx));
+            self.show_with(cx, |view, window, cx| {
+                view.require_import_setup(window, cx);
             });
             return;
         }
         set_dock_visible(true);
         cx.activate(true);
+        if self.0.borrow().opening_composer {
+            return;
+        }
         let existing = self.0.borrow().composer.clone();
         if let Some((handle, view)) = existing
             && handle
@@ -515,7 +520,7 @@ impl MainWindow {
                 window.set_window_title(&format!("{} — Gatto", image_composer::TITLE));
                 let view = cx.new(|cx| {
                     let mut view = image_composer::ImageComposer::new(window, cx);
-                    if let Some(source) = source.clone() {
+                    if let Some(source) = source {
                         view.convert(source, cx);
                     }
                     view
@@ -538,32 +543,62 @@ impl MainWindow {
                 view
             },
         );
-        let Ok((handle, view)) = result else {
-            return;
-        };
+        self.0.borrow_mut().opening_composer = true;
+        let main = self.clone();
+        cx.spawn(async move |cx| {
+            let result = result.await;
+            cx.update(|cx| {
+                main.0.borrow_mut().opening_composer = false;
+                match result {
+                    Ok((handle, view)) => main.attach_composer(handle, view, cx),
+                    Err(error) => main
+                        .0
+                        .borrow()
+                        .diagnostics
+                        .error(format!("Could not open the image composer: {error}")),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn attach_composer(
+        &self,
+        handle: AnyWindowHandle,
+        view: Entity<image_composer::ImageComposer>,
+        cx: &mut App,
+    ) {
         let controller = self.clone();
         cx.subscribe(
             &view,
             move |view, event: &image_composer::ComparisonRequested, cx| {
                 let main_was_open = controller.is_presented(cx);
-                let (main_handle, main_view) = controller.show(cx);
-                let result = main_handle
-                    .update(cx, |_, window, cx| {
-                        main_view.update(cx, |main, cx| {
-                            if let Some(replace_id) = event.1 {
-                                main.replace_with_comparison(event.0.clone(), replace_id, window, cx)
-                            } else if main_was_open { main.begin_comparison(event.0.clone(), window, cx) }
-                            else { main.stage_comparison_in_scratchpad(event.0.clone(), window, cx) }
-                        })
-                    })
-                    .unwrap_or(Err(
+                let images = event.0.clone();
+                let replace_id = event.1;
+                let view = view.clone();
+                controller.when_presented(cx, move |main, cx| {
+                    let apply = |(main_handle, main_view): MainView| {
+                        main_handle.update(cx, |_, window, cx| {
+                            main_view.update(cx, |main, cx| {
+                                if let Some(id) = replace_id {
+                                    main.replace_with_comparison(images, id, window, cx)
+                                } else if main_was_open {
+                                    main.begin_comparison(images, window, cx)
+                                } else {
+                                    main.stage_comparison_in_scratchpad(images, window, cx)
+                                }
+                            })
+                        }).ok()
+                    };
+                    let result = main.and_then(apply).unwrap_or(Err(
                         "Could not open the main window. Remove an image and add it again to retry.",
                     ));
-                let _ = handle.update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.requested(result, window, cx));
-                    if result.is_err() {
-                        window.activate_window();
-                    }
+                    let _ = handle.update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| view.requested(result, window, cx));
+                        if result.is_err() {
+                            window.activate_window();
+                        }
+                    });
                 });
             },
         )
@@ -571,12 +606,51 @@ impl MainWindow {
         self.0.borrow_mut().composer = Some((handle, view));
     }
 
-    fn ensure(&self, cx: &mut App) -> (AnyWindowHandle, Entity<UploaderApp>) {
+    fn show(&self, cx: &mut App) {
+        self.when_presented(cx, |_, _| {});
+    }
+
+    fn show_with(
+        &self,
+        cx: &mut App,
+        action: impl FnOnce(
+            &mut UploaderApp,
+            &mut gpui_kit::Window,
+            &mut gpui_kit::Context<UploaderApp>,
+        ) + 'static,
+    ) {
+        self.when_presented(cx, move |main, cx| {
+            let Some((handle, view)) = main else {
+                return;
+            };
+            let _ = handle.update(cx, |_, window, cx| {
+                view.update(cx, |app, cx| action(app, window, cx));
+            });
+        });
+    }
+
+    fn when_presented(
+        &self,
+        cx: &mut App,
+        action: impl FnOnce(Option<MainView>, &mut App) + 'static,
+    ) {
+        set_dock_visible(true);
+        cx.activate(true);
         let current = self.0.borrow().current.clone();
         if let Some((handle, view)) = current
             && cx.windows().contains(&handle)
         {
-            return (handle, view);
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            action(Some((handle, view)), cx);
+            return;
+        }
+        {
+            let mut state = self.0.borrow_mut();
+            // Launch events can arrive together before GPUI returns the first handle.
+            state.pending_actions.push(Box::new(action));
+            if state.pending_actions.len() > 1 {
+                return;
+            }
         }
         let (diagnostics, menu_bar, shortcut) = {
             let state = self.0.borrow();
@@ -603,12 +677,7 @@ impl MainWindow {
             let close_view = view.downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 let can_close = close_view
-                    .update(cx, |this, cx| {
-                        if !this.prepare_to_close(window, cx) {
-                            return false;
-                        }
-                        true
-                    })
+                    .update(cx, |this, cx| this.prepare_to_close(window, cx))
                     .unwrap_or(true);
                 if !can_close {
                     return false;
@@ -622,18 +691,44 @@ impl MainWindow {
             });
             window.focus(&view.read(cx).focus_handle(cx), cx);
             view
+        });
+        let main = self.clone();
+        cx.spawn(async move |cx| {
+            let result = result.await;
+            cx.update(|cx| {
+                let actions = std::mem::take(&mut main.0.borrow_mut().pending_actions);
+                let current = match result {
+                    Ok((handle, view)) => {
+                        main.attach_main(handle, &view, cx);
+                        Some((handle, view))
+                    }
+                    Err(error) => {
+                        main.0
+                            .borrow()
+                            .diagnostics
+                            .error(format!("Could not open the Gatto window: {error}"));
+                        None
+                    }
+                };
+                for action in actions {
+                    action(current.clone(), cx);
+                }
+            });
         })
-        .expect("Could not open the Gatto window");
+        .detach();
+    }
+
+    fn attach_main(&self, handle: AnyWindowHandle, view: &Entity<UploaderApp>, cx: &mut App) {
         let composer_controller = self.clone();
         cx.subscribe(
-            &result.1,
+            view,
             move |_, event: &app::ConvertAttachmentRequested, cx| {
                 composer_controller.show_composer(Some(event.0.clone()), cx);
             },
         )
         .detach();
         let reset_controller = self.clone();
-        cx.subscribe(&result.1, move |_, _: &app::AppReset, cx| {
+        cx.subscribe(view, move |_, _: &app::AppReset, cx| {
             let reset_controller = reset_controller.clone();
             cx.defer(move |cx| {
                 let composer = reset_controller.0.borrow().composer.clone();
@@ -646,16 +741,7 @@ impl MainWindow {
             });
         })
         .detach();
-        self.0.borrow_mut().current = Some(result.clone());
-        result
-    }
-
-    fn show(&self, cx: &mut App) -> (AnyWindowHandle, Entity<UploaderApp>) {
-        let (handle, view) = self.ensure(cx);
-        set_dock_visible(true);
-        cx.activate(true);
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
-        (handle, view)
+        self.0.borrow_mut().current = Some((handle, view.clone()));
     }
 
     fn reopen(&self, cx: &mut App) {
@@ -678,10 +764,7 @@ impl MainWindow {
             let _ = target.update(cx, |_, window, _| window.activate_window());
             return;
         }
-        let (handle, view) = self.show(cx);
-        let _ = handle.update(cx, |_, window, cx| {
-            view.update(cx, |this, cx| this.show_main_page(window, cx));
-        });
+        self.show_with(cx, move |this, window, cx| this.show_main_page(window, cx));
     }
 }
 
@@ -695,19 +778,15 @@ fn perform_action(action: MenuAction, main: &MainWindow, cx: &mut App) {
             service.start(cx, main.clipboard_save_barrier(cx), main.clipboard_store());
         }
         MenuAction::Settings => {
-            let (handle, view) = main.show(cx);
-            let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |this, cx| this.open_preferences(window, cx));
+            main.show_with(cx, move |this, window, cx| {
+                this.open_preferences(window, cx)
             });
         }
         MenuAction::CreateComposition => main.show_composer(None, cx),
         MenuAction::Update => {
-            let (handle, view) = main.show(cx);
             let add_from_clipboard_busy = main.0.borrow().add_from_clipboard.is_busy();
-            let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    this.install_update(add_from_clipboard_busy, window, cx)
-                });
+            main.show_with(cx, move |this, window, cx| {
+                this.install_update(add_from_clipboard_busy, window, cx)
             });
         }
         #[cfg(windows)]

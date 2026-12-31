@@ -227,7 +227,7 @@ pub(super) fn render(output: &std::path::Path) -> Result<()> {
         app::init_keybindings(cx);
         image_preview::init_keybindings(cx);
     });
-    let (handle, view) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -241,7 +241,8 @@ pub(super) fn render(output: &std::path::Path) -> Result<()> {
             cx,
             |window, cx| cx.new(|cx| UploaderApp::for_product_demo(window, cx)),
         )
-    })?;
+    });
+    let (handle, view) = finish_opening(&cx, opening)?;
     redraw(&mut cx, handle)?;
     let arguments: Vec<_> = std::env::args_os().collect();
     let annotated = argument_path(&arguments, "--demo-annotation")

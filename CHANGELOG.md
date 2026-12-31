@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade GPUI Kit to 1.2.0 and GPUI to 0.3.0. Open windows asynchronously and
+  queue startup actions while the main window opens. Building Gatto now requires
+  Rust 1.101 or newer.
+
 ## [0.24.10] - 2026-11-28
 
 ### Changed

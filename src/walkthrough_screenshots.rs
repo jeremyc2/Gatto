@@ -95,6 +95,14 @@ fn generate() -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
+fn finish_opening<T: 'static>(
+    cx: &HeadlessAppContext,
+    opening: gpui_kit::Task<Result<T>>,
+) -> Result<T> {
+    cx.foreground_executor().block_test(opening)
+}
+
+#[cfg(target_os = "macos")]
 fn generate_captures(output_directory: &std::path::Path) -> Result<()> {
     if std::env::args().any(|arg| arg == "--video-upload-review") {
         for (scenario, name) in [
@@ -453,7 +461,7 @@ fn render_comparison(output: &std::path::Path, editor_only: bool) -> Result<()> 
         image_preview::init_keybindings(cx);
         cx.set_reduce_motion(true);
     });
-    let (picker, view) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -470,7 +478,8 @@ fn render_comparison(output: &std::path::Path, editor_only: bool) -> Result<()> 
             cx,
             |window, cx| cx.new(|cx| image_composer::ImageComposer::new(window, cx)),
         )
-    })?;
+    });
+    let (picker, view) = finish_opening(&cx, opening)?;
     let mut heading_bounds = None;
     for populated in [false, true] {
         if populated {
@@ -512,7 +521,7 @@ fn render_comparison(output: &std::path::Path, editor_only: bool) -> Result<()> 
         })
     })?;
     cx.run_until_parked();
-    let (main, main_view) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -524,13 +533,14 @@ fn render_comparison(output: &std::path::Path, editor_only: bool) -> Result<()> 
                 ..app::uploader_window_options()
             },
             cx,
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     UploaderApp::for_walkthrough(WalkthroughScenario::Preferences, window, cx)
                 })
             },
         )
-    })?;
+    });
+    let (main, main_view) = finish_opening(&cx, opening)?;
     let main_capture = main_view.clone();
     cx.update(|cx| {
         cx.subscribe(
@@ -568,7 +578,7 @@ fn render_comparison(output: &std::path::Path, editor_only: bool) -> Result<()> 
         attachment.image().unwrap().bytes(),
     )?;
     let id = attachment.id;
-    let (editor, preview) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -580,14 +590,15 @@ fn render_comparison(output: &std::path::Path, editor_only: bool) -> Result<()> 
                 ..Default::default()
             },
             cx,
-            |window, cx| {
+            move |window, cx| {
                 let preview =
                     cx.new(|cx| image_preview::ImagePreview::new(vec![attachment], id, cx));
                 window.focus(&preview.read(cx).focus_handle(cx), cx);
                 preview
             },
         )
-    })?;
+    });
+    let (editor, preview) = finish_opening(&cx, opening)?;
     cx.update_window(editor, |_, window, cx| window.render_frame(cx))?;
     cx.run_until_parked();
     for (index, caption) in [(0_usize, "orange cat"), (1, "black cat")] {
@@ -950,7 +961,7 @@ fn capture_rooftops(
         Arc::new(gpui_kit::assets::AllAssets),
         gpui_kit::platform::current_headless_renderer,
     );
-    let (handle, _) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::open_window(
             WindowOptions {
@@ -963,7 +974,7 @@ fn capture_rooftops(
                 ..Default::default()
             },
             cx,
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| match capture {
                     RooftopsCapture::Flight(time) => {
                         rooftops::Rooftops::for_flight_preview(window, cx, time)
@@ -996,7 +1007,8 @@ fn capture_rooftops(
                 })
             },
         )
-    })?;
+    });
+    let (handle, _) = finish_opening(&cx, opening)?;
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     cx.run_until_parked();
     if hover_scorecard {
@@ -1111,7 +1123,7 @@ fn render_scenario_with_hover(
         image_preview::init_keybindings(cx);
     });
 
-    let (window_handle, _) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -1123,7 +1135,7 @@ fn render_scenario_with_hover(
                 ..app::uploader_window_options()
             },
             cx,
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     if rooftops_preferences {
                         UploaderApp::for_rooftops_preferences(window, cx)
@@ -1133,7 +1145,8 @@ fn render_scenario_with_hover(
                 })
             },
         )
-    })?;
+    });
+    let (window_handle, _) = finish_opening(&cx, opening)?;
 
     cx.update_window(window_handle, |_, window, cx| window.render_frame(cx))?;
     cx.run_until_parked();
@@ -1208,7 +1221,7 @@ fn render_image_editor(output: &std::path::Path) -> Result<()> {
         theme::apply_dark_theme(cx);
         theme::set_ui_font_size(CAPTURE_UI_FONT_SIZE, cx);
     });
-    let (handle, preview) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::theme::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -1222,7 +1235,8 @@ fn render_image_editor(output: &std::path::Path) -> Result<()> {
             cx,
             |_, cx| cx.new(image_preview::ImagePreview::for_walkthrough),
         )
-    })?;
+    });
+    let (handle, preview) = finish_opening(&cx, opening)?;
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
@@ -1333,7 +1347,7 @@ fn audit_rooftops(output: &std::path::Path) -> Result<()> {
             Arc::new(gpui_kit::assets::AllAssets),
             gpui_kit::platform::current_headless_renderer,
         );
-        let (handle, game) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::open_window(
                 WindowOptions {
@@ -1346,7 +1360,7 @@ fn audit_rooftops(output: &std::path::Path) -> Result<()> {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| match scene {
                         "menu" => rooftops::Rooftops::for_menu_preview(window, cx, 0., [0., 0.]),
                         "respawn" => rooftops::Rooftops::for_respawn_preview(window, cx),
@@ -1363,7 +1377,8 @@ fn audit_rooftops(output: &std::path::Path) -> Result<()> {
                     })
                 },
             )
-        })?;
+        });
+        let (handle, game) = finish_opening(&cx, opening)?;
         let mut samples = Vec::with_capacity(300);
         for frame in 0..frames {
             let started = Instant::now();
@@ -1431,7 +1446,7 @@ fn render_respawn_probe(output: &std::path::Path) -> Result<()> {
         Arc::new(gpui_kit::assets::AllAssets),
         gpui_kit::platform::current_headless_renderer,
     );
-    let (handle, _) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::open_window(
             WindowOptions {
@@ -1446,7 +1461,8 @@ fn render_respawn_probe(output: &std::path::Path) -> Result<()> {
             cx,
             |_, cx| cx.new(|_| Probe),
         )
-    })?;
+    });
+    let (handle, _) = finish_opening(&cx, opening)?;
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))?;
